@@ -1,0 +1,39 @@
+name: Verify public email logo PNGs
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-email-logos.yml'
+      - 'email/*.png'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Anonymous PNG and byte integrity
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for name in b25-daily-weekly-sticker-180.png b25-management-sticker-170.png; do
+            mime="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 20 -o "$tmp/$name" -w '%{content_type}' 'https://raw.githubusercontent.com/sk25ciwastra-blip/baturaden25-public-assets/47305d91e3b42e25997fd9d7ed790798037f9144/email/'"$name")"
+            case "$mime" in image/png*) ;; *) echo "Unexpected MIME: $mime"; exit 1;; esac
+            cmp "$tmp/$name" "email/$name"
+            echo "PASS anonymous HTTPS PNG exact bytes: $name"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import struct
+          for name,width in [('b25-daily-weekly-sticker-180.png',180),('b25-management-sticker-170.png',170)]:
+              data=(Path('email')/name).read_bytes()
+              assert data[:8]==bytes.fromhex('89504e470d0a1a0a')
+              w,h,depth,color=struct.unpack('>IIBB',data[16:26])
+              assert w==width and 0<h<100 and depth==8 and color==6
+              print(f'PASS {name}: {w}x{h} RGBA')
+          PY
